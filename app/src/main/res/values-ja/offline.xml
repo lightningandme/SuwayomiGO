@@ -31,4 +31,7 @@
     <string name="offline_last">この話はここまでです</string>
     <string name="offline_image">画像を再度ダウンロードしてください</string>
     <string name="offline_source_missing">サーバーの拡張機能と保存済みファイルを確認してください。</string>
+    <string name="server_unrecognized">ページに Suwayomi が見つかりません。サーバーのアドレスを確認してください。</string>
+    <string name="server_lookup_failed">サーバー名を解決できません。完全なドメイン名または VPN 内の IP アドレスで再度テストしてください。\n%1$s</string>
+    <string name="server_load_failed">ページを読み込めませんでした\n%1$s</string>
 </resources>

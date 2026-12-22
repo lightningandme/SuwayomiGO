@@ -31,4 +31,7 @@
     <string name="offline_last">End of chapter</string>
     <string name="offline_image">Image unavailable. Download again.</string>
     <string name="offline_source_missing">Source missing. Check extensions and downloaded files on the server.</string>
+    <string name="server_unrecognized">The page loaded, but Suwayomi was not detected. Check the server address.</string>
+    <string name="server_lookup_failed">Cannot resolve the server name. Try the full domain name or VPN IP address and test again.\n%1$s</string>
+    <string name="server_load_failed">WebView failed to load the page\n%1$s</string>
 </resources>

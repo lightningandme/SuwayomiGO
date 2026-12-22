@@ -77,9 +77,44 @@ class MainActivity : AppCompatActivity() {
 
 
     private lateinit var offlineButton: View
+    private var activeServer: String? = null
+    private var activeEndpoint: String? = null
+    private var loadGeneration = 0
+
+    private fun endpoint(): String? =
+        activeEndpoint.takeIf { activeServer == prefs.getString("url", null) }
+
+    private fun loadServer(input: String) {
+        val server = ServerAddress.parse(input) ?: return showConfigDialog()
+        val generation = ++loadGeneration
+        activeServer = input
+        activeEndpoint = null
+        fun load(url: String) {
+            if (isFinishing || isDestroyed || generation != loadGeneration ||
+                prefs.getString("url", null) != input) return
+            activeEndpoint = url
+            webView.loadUrl(url)
+            // Retry the initial VPN landing page only, never later reader navigation.
+            if (url != input) {
+                webView.postDelayed({
+                    if (!isDestroyed && !isFinishing && generation == loadGeneration &&
+                        endpoint() == url && webView.url == url && webView.progress < 100 &&
+                        loadingView.isVisible && loadingView.tag == null &&
+                        !isConfigShowing) {
+                        webView.reload()
+                    }
+                }, 45_000)
+            }
+        }
+        if (!ServerAddress.shortHttp(server)) return load(input)
+        kotlin.concurrent.thread(name = "server-dns") {
+            val url = ServerAddress.webAddress(server).toString()
+            runOnUiThread { load(url) }
+        }
+    }
 
     private fun updateOfflineButton(url: String?) {
-        val base = prefs.getString("url", "").orEmpty().trimEnd('/')
+        val base = (endpoint() ?: prefs.getString("url", "")).orEmpty().trimEnd('/')
         offlineButton.isVisible = OfflineRules.manga(base, url) != null &&
             url?.substringBefore('?')?.trimEnd('/')?.substringAfterLast('/')?.toIntOrNull() != null &&
             !url.contains("/chapter/")
@@ -152,7 +187,7 @@ class MainActivity : AppCompatActivity() {
             val pulse = AnimationUtils.loadAnimation(this, R.anim.pulse_animation)
             loadingView.startAnimation(pulse)
 
-            webView.loadUrl(savedUrl)
+            loadServer(savedUrl)
         }
     }
 
@@ -197,8 +232,9 @@ class MainActivity : AppCompatActivity() {
                         if (loadingView.tag != "verifying") return@performSuwayomiVerification
 
                         if (isSuwayomi) {
+                            loadGeneration++ // Cancel the initial-page retry after verification.
                             OfflineLanguage.read(webView) {}
-                            OfflineStore(this@MainActivity).syncLater()
+                            OfflineStore(this@MainActivity, endpoint()).syncLater()
                             loadingView.tag = "is_ending" // 标记正在处理结束逻辑
 
                             // 核心修改：已禁止自动保存跳转后的地址，确保配置始终为干净的服务器基准地址
@@ -228,7 +264,7 @@ class MainActivity : AppCompatActivity() {
                         } else {
                             // 验证失败：识别到非 Suwayomi 服务器 (Verification failed: Not a Suwayomi server)
                             runOnUiThread {
-                                Toast.makeText(this@MainActivity, "连接失败，请检查配置", Toast.LENGTH_LONG).show()
+                                Toast.makeText(this@MainActivity, R.string.server_unrecognized, Toast.LENGTH_LONG).show()
                                 webView.visibility = View.INVISIBLE
                                 loadingView.visibility = View.VISIBLE
                                 loadingView.tag = "verify_failed_lock" // 锁定加载状态
@@ -426,8 +462,11 @@ class MainActivity : AppCompatActivity() {
                         loadingView.startAnimation(pulse)
                     }
 
-                    Toast.makeText(this@MainActivity, "连接失败，请检查配置", Toast.LENGTH_LONG).show()
-                    showConfigDialog()
+                    val detail = error?.description?.toString().orEmpty()
+                    val hint = if (error?.errorCode == WebViewClient.ERROR_HOST_LOOKUP) {
+                        R.string.server_lookup_failed
+                    } else R.string.server_load_failed
+                    showConfigDialog(getString(hint, detail))
                 }
             }
         }
@@ -624,16 +663,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openOffline() {
-        startActivity(android.content.Intent(this, OfflineActivity::class.java).putExtra("url", webView.url))
+        startActivity(android.content.Intent(this, OfflineActivity::class.java)
+            .putExtra("url", webView.url).putExtra("endpoint", endpoint())
+            .putExtra("configured", activeServer))
     }
 
     override fun onResume() {
         super.onResume()
-        if (::prefs.isInitialized && !prefs.getString("url", "").isNullOrBlank())
-            OfflineStore(this).syncLater()
+        endpoint()?.let { OfflineStore(this, it).syncLater() }
     }
 
-    private fun showConfigDialog() {
+    private var isConfigShowing = false
+    private fun showConfigDialog(loadError: String? = null) {
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_config, null)
         val editUrl = view.findViewById<EditText>(R.id.editUrl)
         val editUser = view.findViewById<EditText>(R.id.editUser)
@@ -653,6 +694,7 @@ class MainActivity : AppCompatActivity() {
         // 创建并配置对话框 (Create and configure the dialog)
         val dialog = AlertDialog.Builder(this)
             .setTitle("服务器配置")
+            .setMessage(loadError)
             .setView(view)
             .setCancelable(savedUrlString.isNullOrEmpty().not())
             .setNeutralButton("更多设置") { _, _ ->
@@ -773,6 +815,8 @@ class MainActivity : AppCompatActivity() {
             performTest(address.toString(), ServerAddress.canRetryHttps(rawInput, address))
         }
 
+        dialog.setOnDismissListener { isConfigShowing = false }
+        isConfigShowing = true
         dialog.show()
 
         val positiveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
@@ -806,7 +850,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     // 仅在配置匹配时执行载入页面操作
                     // (Only perform page load when configuration matches)
-                    webView.loadUrl(urlToLoad)
+                    loadServer(urlToLoad)
                     dialog.dismiss()
                 }
             }

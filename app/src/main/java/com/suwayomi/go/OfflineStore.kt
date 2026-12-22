@@ -16,13 +16,14 @@ import java.util.concurrent.TimeUnit
 
 internal data class Issue(val id: Int, val title: String, val name: String, val order: Int, val count: Int = 0)
 
-internal class OfflineStore(context: Context) {
+internal class OfflineStore(context: Context, endpoint: String? = null) {
     class SourceUnavailable : IOException()
     private val prefs = context.getSharedPreferences("AppConfig", Context.MODE_PRIVATE)
-    private val base = prefs.getString("url", "").orEmpty().trimEnd('/')
+    private val configured = prefs.getString("url", "").orEmpty().trimEnd('/')
+    private val base = endpoint?.trimEnd('/') ?: configured
     private val user = prefs.getString("user", "").orEmpty()
     private val password = prefs.getString("pass", "").orEmpty()
-    private val scope = MessageDigest.getInstance("SHA-256").digest("$base|$user".toByteArray())
+    private val scope = MessageDigest.getInstance("SHA-256").digest("$configured|$user".toByteArray())
         .joinToString("") { "%02x".format(it) }
     val root = File(context.noBackupFilesDir, "offline/$scope")
     private val progress = context.getSharedPreferences("reading_$scope", Context.MODE_PRIVATE)
@@ -93,9 +94,18 @@ internal class OfflineStore(context: Context) {
                 val path = pages.getString(i)
                 require(path.startsWith("/api/v1/manga/"))
                 val image = File(temp, "$i")
-                request(path).use { response ->
-                    val stream = response.body ?: throw IOException("Empty image")
-                    image.outputStream().use { stream.byteStream().copyTo(it) }
+                // A slow VPN can time out mid-page. Retry only the image GET, truncating the partial file.
+                fun downloadPage() {
+                    request(path).use { response ->
+                        val stream = response.body ?: throw IOException("Empty image")
+                        image.outputStream().use { stream.byteStream().copyTo(it) }
+                    }
+                }
+                try {
+                    downloadPage()
+                } catch (e: java.io.InterruptedIOException) {
+                    if (Thread.currentThread().isInterrupted) throw e
+                    downloadPage()
                 }
                 val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(image.path, options)

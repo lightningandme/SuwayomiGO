@@ -31,4 +31,7 @@
     <string name="offline_last">本章已讀完</string>
     <string name="offline_image">圖片無法顯示，請重新下載</string>
     <string name="offline_source_missing">伺服器缺少圖源，請檢查 NAS 上的擴充套件與已下載檔案。</string>
+    <string name="server_unrecognized">網頁已載入，但未辨識出 Suwayomi。請檢查伺服器位址。</string>
+    <string name="server_lookup_failed">無法解析伺服器名稱。請嘗試完整網域名稱或 VPN 內的 IP 位址，再測試連線。\n%1$s</string>
+    <string name="server_load_failed">內建網頁載入失敗\n%1$s</string>
 </resources>

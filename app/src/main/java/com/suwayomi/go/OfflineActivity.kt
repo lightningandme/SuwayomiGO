@@ -61,7 +61,11 @@ class OfflineActivity : AppCompatActivity() {
             android.content.res.Configuration.UI_MODE_NIGHT_YES
         window.statusBarColor = Color.TRANSPARENT
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = light
-        store = OfflineStore(this)
+        val configured = getSharedPreferences("AppConfig", MODE_PRIVATE).getString("url", null)
+        val endpoint = intent.getStringExtra("endpoint").takeIf {
+            configured != null && configured == intent.getStringExtra("configured")
+        }
+        store = OfflineStore(this, endpoint)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
