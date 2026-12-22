@@ -30,4 +30,5 @@
     <string name="offline_first">已是第一頁</string>
     <string name="offline_last">本章已讀完</string>
     <string name="offline_image">圖片無法顯示，請重新下載</string>
+    <string name="offline_source_missing">伺服器缺少圖源，請檢查 NAS 上的擴充套件與已下載檔案。</string>
 </resources>

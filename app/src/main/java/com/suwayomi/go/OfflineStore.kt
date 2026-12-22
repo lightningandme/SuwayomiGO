@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit
 internal data class Issue(val id: Int, val title: String, val name: String, val order: Int, val count: Int = 0)
 
 internal class OfflineStore(context: Context) {
+    class SourceUnavailable : IOException()
     private val prefs = context.getSharedPreferences("AppConfig", Context.MODE_PRIVATE)
     private val base = prefs.getString("url", "").orEmpty().trimEnd('/')
     private val user = prefs.getString("user", "").orEmpty()
@@ -55,7 +56,11 @@ internal class OfflineStore(context: Context) {
     private fun query(text: String): JSONObject {
         val body = JSONObject().put("query", text).toString().toRequestBody("application/json".toMediaType())
         val json = request("/api/graphql", body).use { JSONObject(it.body!!.string()) }
-        if (json.has("errors")) throw IOException("GraphQL request failed")
+        if (json.has("errors")) {
+            val reason = json.optJSONArray("errors")?.optJSONObject(0)?.optString("message").orEmpty()
+            if (reason.contains("Source not installed", ignoreCase = true)) throw SourceUnavailable()
+            throw IOException("GraphQL request failed")
+        }
         return json.getJSONObject("data")
     }
 

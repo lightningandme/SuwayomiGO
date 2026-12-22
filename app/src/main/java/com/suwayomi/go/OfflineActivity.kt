@@ -11,7 +11,6 @@ import android.graphics.Color
 import android.os.Bundle
 import android.text.format.Formatter
 import android.view.*
-import android.webkit.*
 import android.widget.*
 import java.io.File
 import java.util.concurrent.Executors
@@ -28,7 +27,9 @@ class OfflineActivity : AppCompatActivity() {
     private lateinit var list: ListView
     private var reading: Issue? = null
     private var current = 0
-    private var browser: WebView? = null
+    private var pageView: OfflinePageView? = null
+    private val decoder = Executors.newSingleThreadExecutor()
+    private var pendingDecode: java.util.concurrent.Future<*>? = null
     private val queries = Executors.newSingleThreadExecutor()
     private val dp get() = resources.displayMetrics.density
     private fun size(n: Int) = (n * dp).toInt()
@@ -86,8 +87,8 @@ class OfflineActivity : AppCompatActivity() {
     private fun shelf() {
         reading = null
         root.removeAllViews()
-        browser?.destroy()
-        browser = null
+        pendingDecode?.cancel(false)
+        pageView = null
         root.addView(TextView(this).apply {
             text = label(R.string.offline_title)
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall)
@@ -192,6 +193,7 @@ class OfflineActivity : AppCompatActivity() {
         OfflineStore.busy = true
         OfflineStore.downloads.execute {
             var failed = 0
+            var missingSource = false
             try {
                 items.forEachIndexed { i, issue ->
                     try {
@@ -201,12 +203,13 @@ class OfflineActivity : AppCompatActivity() {
                         }
                     } catch (e: Exception) {
                         failed++
+                        if (e is OfflineStore.SourceUnavailable) missingSource = true
                     }
                 }
             } finally {
                 OfflineStore.status = ""
                 OfflineStore.busy = false
-                ui { message(getString(R.string.offline_result, items.size-failed, failed)) }
+                ui { message(if (missingSource) label(R.string.offline_source_missing) else getString(R.string.offline_result, items.size-failed, failed)) }
                 ui { if (reading == null) refresh() }
             }
         }
@@ -217,29 +220,8 @@ class OfflineActivity : AppCompatActivity() {
         root.removeAllViews()
         status = TextView(this).apply { gravity = Gravity.CENTER; maxLines = 2 }
         root.addView(status,-1,size(54))
-        val folder = store.dir(issue.id)
-        val viewer = WebView(this).apply {
-            setBackgroundColor(Color.BLACK)
-            settings.apply {
-                javaScriptEnabled = false
-                allowFileAccess = false
-                allowContentAccess = false
-                builtInZoomControls = true
-                displayZoomControls = false
-            }
-            webViewClient = object : WebViewClient() {
-                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest): WebResourceResponse {
-                    val uri = request.url
-                    val index = uri.lastPathSegment?.toIntOrNull()
-                    val file = if (uri.host == "reader.invalid" && index != null && index in 0 until issue.count)
-                        File(folder, index.toString()) else null
-                    val input = runCatching { file?.inputStream()?.buffered() }.getOrNull()
-                    val mime = input?.let { java.net.URLConnection.guessContentTypeFromStream(it) }
-                    return WebResourceResponse(mime ?: "image/webp", null, input)
-                }
-            }
-        }
-        browser = viewer
+        val viewer = OfflinePageView(this)
+        pageView = viewer
         root.addView(viewer, LinearLayout.LayoutParams(-1,0,1f))
         val bar = actionRow()
         bar.action(button(label(R.string.offline_shelf)) { leaveReader() })
@@ -254,12 +236,22 @@ class OfflineActivity : AppCompatActivity() {
         if (index !in 0 until issue.count) return message(if (index < 0) label(R.string.offline_first) else label(R.string.offline_last))
         current = index
         status.text = "${issue.title} · ${issue.name}\n${index+1} / ${issue.count}"
-        browser?.loadDataWithBaseURL("https://reader.invalid/",
-            """<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5">
-            <body style="margin:0;background:black;color:white;display:flex;min-height:100vh">
-            <img style="width:100%;height:auto;margin:auto" src="/$index" alt="${label(R.string.offline_image)}"></body>""",
-            "text/html", "UTF-8", null)
-        store.mark(issue,index)
+        val viewer = pageView ?: return
+        pendingDecode?.cancel(false)
+        viewer.display(null)
+        viewer.contentDescription = status.text
+        pendingDecode = decoder.submit {
+            val bitmap = runCatching { OfflinePageView.decode(File(store.dir(issue.id), index.toString())) }.getOrNull()
+            ui {
+                if (viewer !== pageView || current != index) return@ui
+                if (bitmap == null) {
+                    message(label(R.string.offline_image))
+                    return@ui
+                }
+                viewer.display(bitmap)
+                store.mark(issue, index)
+            }
+        }
     }
 
     private fun leaveReader() {
@@ -286,7 +278,7 @@ class OfflineActivity : AppCompatActivity() {
         root.removeCallbacks(poll)
         queries.shutdownNow()
         root.removeAllViews()
-        browser?.destroy()
+        decoder.shutdownNow()
         super.onDestroy()
     }
 }

@@ -30,4 +30,5 @@
     <string name="offline_first">First page</string>
     <string name="offline_last">End of chapter</string>
     <string name="offline_image">Image unavailable. Download again.</string>
+    <string name="offline_source_missing">Source missing. Check extensions and downloaded files on the server.</string>
 </resources>
