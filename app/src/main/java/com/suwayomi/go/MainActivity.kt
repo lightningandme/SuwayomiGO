@@ -76,6 +76,50 @@ class MainActivity : AppCompatActivity() {
     private lateinit var ocrManager: MangaOcrManager
 
 
+    private lateinit var offlineButton: View
+    private var activeServer: String? = null
+    private var activeEndpoint: String? = null
+    private var loadGeneration = 0
+
+    private fun endpoint(): String? =
+        activeEndpoint.takeIf { activeServer == prefs.getString("url", null) }
+
+    private fun loadServer(input: String) {
+        val server = ServerAddress.parse(input) ?: return showConfigDialog()
+        val generation = ++loadGeneration
+        activeServer = input
+        activeEndpoint = null
+        fun load(url: String) {
+            if (isFinishing || isDestroyed || generation != loadGeneration ||
+                prefs.getString("url", null) != input) return
+            activeEndpoint = url
+            webView.loadUrl(url)
+            // Retry the initial VPN landing page only, never later reader navigation.
+            if (url != input) {
+                webView.postDelayed({
+                    if (!isDestroyed && !isFinishing && generation == loadGeneration &&
+                        endpoint() == url && webView.url == url && webView.progress < 100 &&
+                        loadingView.isVisible && loadingView.tag == null &&
+                        !isConfigShowing) {
+                        webView.reload()
+                    }
+                }, 45_000)
+            }
+        }
+        if (!ServerAddress.shortHttp(server)) return load(input)
+        kotlin.concurrent.thread(name = "server-dns") {
+            val url = ServerAddress.webAddress(server).toString()
+            runOnUiThread { load(url) }
+        }
+    }
+
+    private fun updateOfflineButton(url: String?) {
+        val base = (endpoint() ?: prefs.getString("url", "")).orEmpty().trimEnd('/')
+        offlineButton.isVisible = OfflineRules.manga(base, url) != null &&
+            url?.substringBefore('?')?.trimEnd('/')?.substringAfterLast('/')?.toIntOrNull() != null &&
+            !url.contains("/chapter/")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -97,6 +141,41 @@ class MainActivity : AppCompatActivity() {
         setupSwipeRefresh()
         setupBackNavigation()
         setupMangaOcrTouch()
+        val density = resources.displayMetrics.density
+        offlineButton = com.google.android.material.floatingactionbutton.FloatingActionButton(this).apply {
+            visibility = View.GONE
+            contentDescription = getString(R.string.offline_title)
+            setImageResource(R.drawable.ic_offline_download)
+            customSize = (48 * density).toInt()
+            setOnClickListener {
+                OfflineLanguage.read(webView) { if (!isFinishing && !isDestroyed) openOffline() }
+            }
+            var offset = 0f
+            var start = 0f
+            var moved = false
+            setOnTouchListener { v, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        start = e.rawY
+                        offset = v.translationY - start
+                        moved = false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (kotlin.math.abs(e.rawY - start) > 8 * density) moved = true
+                        if (moved) {
+                            val limit = ((v.parent as View).height - v.height).coerceAtLeast(0) / 2f
+                            v.translationY = (e.rawY + offset).coerceIn(-limit, limit)
+                        }
+                    }
+                    MotionEvent.ACTION_UP -> if (!moved) v.performClick()
+                }
+                true
+            }
+        }
+        addContentView(offlineButton, android.widget.FrameLayout.LayoutParams(
+            (48*density).toInt(), (48*density).toInt(),
+            android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+        ).apply { marginEnd = (12 * density).toInt() })
 
         // 检查配置，如果没有 URL，则弹出设置
         val savedUrl = prefs.getString("url", "")
@@ -108,7 +187,7 @@ class MainActivity : AppCompatActivity() {
             val pulse = AnimationUtils.loadAnimation(this, R.anim.pulse_animation)
             loadingView.startAnimation(pulse)
 
-            webView.loadUrl(savedUrl)
+            loadServer(savedUrl)
         }
     }
 
@@ -153,6 +232,9 @@ class MainActivity : AppCompatActivity() {
                         if (loadingView.tag != "verifying") return@performSuwayomiVerification
 
                         if (isSuwayomi) {
+                            loadGeneration++ // Cancel the initial-page retry after verification.
+                            OfflineLanguage.read(webView) {}
+                            OfflineStore(this@MainActivity, endpoint()).syncLater()
                             loadingView.tag = "is_ending" // 标记正在处理结束逻辑
 
                             // 核心修改：已禁止自动保存跳转后的地址，确保配置始终为干净的服务器基准地址
@@ -182,7 +264,7 @@ class MainActivity : AppCompatActivity() {
                         } else {
                             // 验证失败：识别到非 Suwayomi 服务器 (Verification failed: Not a Suwayomi server)
                             runOnUiThread {
-                                Toast.makeText(this@MainActivity, "连接失败，请检查配置", Toast.LENGTH_LONG).show()
+                                Toast.makeText(this@MainActivity, R.string.server_unrecognized, Toast.LENGTH_LONG).show()
                                 webView.visibility = View.INVISIBLE
                                 loadingView.visibility = View.VISIBLE
                                 loadingView.tag = "verify_failed_lock" // 锁定加载状态
@@ -324,6 +406,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                updateOfflineButton(view?.url ?: url)
                 view?.tag = null
                 injectFixes(view)
                 hideSystemUI(url)
@@ -335,6 +418,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
+                updateOfflineButton(url)
                 hideSystemUI(url)
 
                 // 历史记录更新时同步刷新状态 (Sync refresh state on history update)
@@ -378,8 +462,11 @@ class MainActivity : AppCompatActivity() {
                         loadingView.startAnimation(pulse)
                     }
 
-                    Toast.makeText(this@MainActivity, "连接失败，请检查配置", Toast.LENGTH_LONG).show()
-                    showConfigDialog()
+                    val detail = error?.description?.toString().orEmpty()
+                    val hint = if (error?.errorCode == WebViewClient.ERROR_HOST_LOOKUP) {
+                        R.string.server_lookup_failed
+                    } else R.string.server_load_failed
+                    showConfigDialog(getString(hint, detail))
                 }
             }
         }
@@ -575,7 +662,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showConfigDialog() {
+    private fun openOffline() {
+        startActivity(android.content.Intent(this, OfflineActivity::class.java)
+            .putExtra("url", webView.url).putExtra("endpoint", endpoint())
+            .putExtra("configured", activeServer))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        endpoint()?.let { OfflineStore(this, it).syncLater() }
+    }
+
+    private var isConfigShowing = false
+    private fun showConfigDialog(loadError: String? = null) {
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_config, null)
         val editUrl = view.findViewById<EditText>(R.id.editUrl)
         val editUser = view.findViewById<EditText>(R.id.editUser)
@@ -583,6 +682,11 @@ class MainActivity : AppCompatActivity() {
         val btnTestUrl = view.findViewById<View>(R.id.btnTestUrl)
 
         val savedUrlString = prefs.getString("url", "")
+        view.findViewById<android.widget.Button>(R.id.offlineShelf).apply {
+            text = getString(R.string.offline_entry)
+            visibility = if (savedUrlString.isNullOrEmpty()) View.GONE else View.VISIBLE
+            setOnClickListener { openOffline() }
+        }
         editUrl.setText(savedUrlString)
         editUser.setText(prefs.getString("user", ""))
         editPass.setText(prefs.getString("pass", ""))
@@ -590,6 +694,7 @@ class MainActivity : AppCompatActivity() {
         // 创建并配置对话框 (Create and configure the dialog)
         val dialog = AlertDialog.Builder(this)
             .setTitle("服务器配置")
+            .setMessage(loadError)
             .setView(view)
             .setCancelable(savedUrlString.isNullOrEmpty().not())
             .setNeutralButton("更多设置") { _, _ ->
@@ -618,7 +723,13 @@ class MainActivity : AppCompatActivity() {
 
             Toast.makeText(this, "正在测试连接...", Toast.LENGTH_SHORT).show()
 
-            fun performTest(baseUrl: String, fallbackToHttps: Boolean) {
+            val address = ServerAddress.parse(rawInput)
+            if (address == null) {
+                editUrl.error = "请检查服务器地址和端口"
+                return@setOnClickListener
+            }
+
+            fun performTest(baseUrl: String, fallbackToHttps: Boolean, firstFailure: String? = null) {
                 try {
                     val client = OkHttpClient()
                     val requestBuilder = Request.Builder().url(baseUrl)
@@ -635,10 +746,17 @@ class MainActivity : AppCompatActivity() {
                     client.newCall(request).enqueue(object : Callback {
                         override fun onFailure(call: Call, e: IOException) {
                             if (fallbackToHttps) {
-                                runOnUiThread { performTest("https://$rawInput", false) }
+                                runOnUiThread { performTest("https://$rawInput", false, e.message) }
                             } else {
                                 runOnUiThread {
-                                    Toast.makeText(this@MainActivity, "连接失败: ${e.message}", Toast.LENGTH_LONG).show()
+                                    val error = when {
+                                        firstFailure != null -> "HTTP 连接失败：$firstFailure"
+                                        e is java.net.UnknownHostException -> "无法解析主机名，请检查 DNS 或使用服务器 IP"
+                                        e is javax.net.ssl.SSLException -> "HTTPS 握手失败。请核对浏览器地址和端口，HTTP 服务需显式填写 http://"
+                                        else -> "连接失败：${e.message}"
+                                    }
+                                    editUrl.error = error
+                                    Toast.makeText(this@MainActivity, error, Toast.LENGTH_LONG).show()
                                 }
                             }
                         }
@@ -656,8 +774,12 @@ class MainActivity : AppCompatActivity() {
                             runOnUiThread {
                                 if (isReachable) {
                                     // 核心微调：清洗地址，仅保留协议、主机名和端口号
-                                    val uri = baseUrl.toUri()
-                                    val cleanedUrl = "${uri.scheme}://${uri.host}${if (uri.port != -1) ":${uri.port}" else ""}/"
+                                    val finalUrl = response.request.url
+                                    if (finalUrl.host != address.host || (address.isHttps && !finalUrl.isHttps)) {
+                                        editUrl.error = "服务发生跨主机或降级跳转，请直接填写最终地址"
+                                        return@runOnUiThread
+                                    }
+                                    val cleanedUrl = finalUrl.newBuilder().encodedPath("/").query(null).fragment(null).build().toString()
                                     editUrl.setText(cleanedUrl)
                                     
                                     if (isSuwayomi) {
@@ -673,8 +795,8 @@ class MainActivity : AppCompatActivity() {
                                         Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                                     }
                                 } else {
-                                    if (fallbackToHttps) {
-                                        performTest("https://$rawInput", false)
+                                    if (response.code == 403) {
+                                        editUrl.error = "HTTP 403，服务器拒绝访问，请检查权限"
                                     } else {
                                         Toast.makeText(this@MainActivity, "服务器响应错误: ${response.code}", Toast.LENGTH_SHORT).show()
                                     }
@@ -690,13 +812,11 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            if (!rawInput.startsWith("http://") && !rawInput.startsWith("https://")) {
-                performTest("http://$rawInput", true)
-            } else {
-                performTest(rawInput, false)
-            }
+            performTest(address.toString(), ServerAddress.canRetryHttps(rawInput, address))
         }
 
+        dialog.setOnDismissListener { isConfigShowing = false }
+        isConfigShowing = true
         dialog.show()
 
         val positiveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
@@ -716,28 +836,21 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "请输入服务器地址", Toast.LENGTH_SHORT).show()
             } else {
                 // 处理 URL 协议补全用于后续比较 (Handle URL protocol completion for comparison)
-                var urlToLoad = urlInput
-                if (!urlToLoad.contains("://")) {
-                    urlToLoad = "https://$urlToLoad"
-                }
+                val urlToLoad = ServerAddress.parse(urlInput)?.toString() ?: return@setOnClickListener
 
                 // 获取已保存（测试通过）的配置信息 (Get saved (tested) configuration)
                 val savedUrl = prefs.getString("url", "")
                 val savedUser = prefs.getString("user", "")
                 val savedPass = prefs.getString("pass", "")
 
-                // 核心微调：规范化输入地址以便与已保存的配置比对 (Normalize for comparison)
-                val uri = urlToLoad.toUri()
-                val cleanedUrlToLoad = "${uri.scheme}://${uri.host}${if (uri.port != -1) ":${uri.port}" else ""}/"
-
                 // 核心微调：检查当前输入是否与已测试通过的配置一致
                 // 任何未经测试通过的更改全都会被拦截并提示 (Intercept any untested changes)
-                if (cleanedUrlToLoad != savedUrl || userInput != savedUser || passInput != savedPass) {
+                if (urlToLoad != savedUrl || userInput != savedUser || passInput != savedPass) {
                     Toast.makeText(this, "配置已更改，请再次测试连接", Toast.LENGTH_SHORT).show()
                 } else {
                     // 仅在配置匹配时执行载入页面操作
                     // (Only perform page load when configuration matches)
-                    webView.loadUrl(urlToLoad)
+                    loadServer(urlToLoad)
                     dialog.dismiss()
                 }
             }

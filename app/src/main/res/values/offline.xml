@@ -1,0 +1,38 @@
+<resources>
+    <string name="offline_title">离线书架</string>
+    <string name="offline_entry" translatable="false">打开离线书架</string>
+    <string name="offline_back">返回</string>
+    <string name="offline_choose">缓存章节</string>
+    <string name="offline_sync">同步进度</string>
+    <string name="offline_syncing">正在同步…</string>
+    <string name="offline_pending">待同步</string>
+    <string name="offline_retry">有进度待同步，请检查连接</string>
+    <string name="offline_done">进度已同步</string>
+    <string name="offline_empty">请在漫画详情页点击下载图标，选择要保存的章节。</string>
+    <string name="offline_hint">点击阅读，长按删除</string>
+    <string name="offline_summary">%1$d 章 · %2$s</string>
+    <string name="offline_remove">删除本地缓存？</string>
+    <string name="offline_keep">NAS 上的漫画和进度将保留。</string>
+    <string name="offline_failed_delete">部分文件未能删除</string>
+    <string name="offline_del">删除</string>
+    <string name="offline_cancel">取消</string>
+    <string name="offline_busy">请等待当前下载完成</string>
+    <string name="offline_loading">正在读取章节列表…</string>
+    <string name="offline_none">暂无可新增的章节</string>
+    <string name="offline_all">全选</string>
+    <string name="offline_clear">取消全选</string>
+    <string name="offline_save">缓存</string>
+    <string name="offline_error">无法读取章节，请检查连接与登录状态</string>
+    <string name="offline_saving">正在缓存 %1$d/%2$d · %3$s</string>
+    <string name="offline_result">已保存 %1$d 章，失败 %2$d 章</string>
+    <string name="offline_shelf">书架</string>
+    <string name="offline_prev">上一页</string>
+    <string name="offline_next">下一页</string>
+    <string name="offline_first">已是第一页</string>
+    <string name="offline_last">本章已读完</string>
+    <string name="offline_image">图片不可用，请重新缓存</string>
+    <string name="offline_source_missing">服务器缺少图源，请检查 NAS 上的扩展和已下载文件。</string>
+    <string name="server_unrecognized">网页已加载，但未识别出 Suwayomi。请检查服务地址。</string>
+    <string name="server_lookup_failed">无法解析服务器名称。请尝试完整域名或 VPN 内的 IP 地址，再测试连接。\n%1$s</string>
+    <string name="server_load_failed">内置网页加载失败\n%1$s</string>
+</resources>
