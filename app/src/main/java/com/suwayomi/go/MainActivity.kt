@@ -681,7 +681,13 @@ class MainActivity : AppCompatActivity() {
 
             Toast.makeText(this, "正在测试连接...", Toast.LENGTH_SHORT).show()
 
-            fun performTest(baseUrl: String, fallbackToHttps: Boolean) {
+            val address = ServerAddress.parse(rawInput)
+            if (address == null) {
+                editUrl.error = "请检查服务器地址和端口"
+                return@setOnClickListener
+            }
+
+            fun performTest(baseUrl: String, fallbackToHttps: Boolean, firstFailure: String? = null) {
                 try {
                     val client = OkHttpClient()
                     val requestBuilder = Request.Builder().url(baseUrl)
@@ -698,10 +704,17 @@ class MainActivity : AppCompatActivity() {
                     client.newCall(request).enqueue(object : Callback {
                         override fun onFailure(call: Call, e: IOException) {
                             if (fallbackToHttps) {
-                                runOnUiThread { performTest("https://$rawInput", false) }
+                                runOnUiThread { performTest("https://$rawInput", false, e.message) }
                             } else {
                                 runOnUiThread {
-                                    Toast.makeText(this@MainActivity, "连接失败: ${e.message}", Toast.LENGTH_LONG).show()
+                                    val error = when {
+                                        firstFailure != null -> "HTTP 连接失败：$firstFailure"
+                                        e is java.net.UnknownHostException -> "无法解析主机名，请检查 DNS 或使用服务器 IP"
+                                        e is javax.net.ssl.SSLException -> "HTTPS 握手失败。请核对浏览器地址和端口，HTTP 服务需显式填写 http://"
+                                        else -> "连接失败：${e.message}"
+                                    }
+                                    editUrl.error = error
+                                    Toast.makeText(this@MainActivity, error, Toast.LENGTH_LONG).show()
                                 }
                             }
                         }
@@ -719,8 +732,12 @@ class MainActivity : AppCompatActivity() {
                             runOnUiThread {
                                 if (isReachable) {
                                     // 核心微调：清洗地址，仅保留协议、主机名和端口号
-                                    val uri = baseUrl.toUri()
-                                    val cleanedUrl = "${uri.scheme}://${uri.host}${if (uri.port != -1) ":${uri.port}" else ""}/"
+                                    val finalUrl = response.request.url
+                                    if (finalUrl.host != address.host || (address.isHttps && !finalUrl.isHttps)) {
+                                        editUrl.error = "服务发生跨主机或降级跳转，请直接填写最终地址"
+                                        return@runOnUiThread
+                                    }
+                                    val cleanedUrl = finalUrl.newBuilder().encodedPath("/").query(null).fragment(null).build().toString()
                                     editUrl.setText(cleanedUrl)
                                     
                                     if (isSuwayomi) {
@@ -736,8 +753,8 @@ class MainActivity : AppCompatActivity() {
                                         Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                                     }
                                 } else {
-                                    if (fallbackToHttps) {
-                                        performTest("https://$rawInput", false)
+                                    if (response.code == 403) {
+                                        editUrl.error = "HTTP 403，服务器拒绝访问，请检查权限"
                                     } else {
                                         Toast.makeText(this@MainActivity, "服务器响应错误: ${response.code}", Toast.LENGTH_SHORT).show()
                                     }
@@ -753,11 +770,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            if (!rawInput.startsWith("http://") && !rawInput.startsWith("https://")) {
-                performTest("http://$rawInput", true)
-            } else {
-                performTest(rawInput, false)
-            }
+            performTest(address.toString(), ServerAddress.canRetryHttps(rawInput, address))
         }
 
         dialog.show()
@@ -779,23 +792,16 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "请输入服务器地址", Toast.LENGTH_SHORT).show()
             } else {
                 // 处理 URL 协议补全用于后续比较 (Handle URL protocol completion for comparison)
-                var urlToLoad = urlInput
-                if (!urlToLoad.contains("://")) {
-                    urlToLoad = "https://$urlToLoad"
-                }
+                val urlToLoad = ServerAddress.parse(urlInput)?.toString() ?: return@setOnClickListener
 
                 // 获取已保存（测试通过）的配置信息 (Get saved (tested) configuration)
                 val savedUrl = prefs.getString("url", "")
                 val savedUser = prefs.getString("user", "")
                 val savedPass = prefs.getString("pass", "")
 
-                // 核心微调：规范化输入地址以便与已保存的配置比对 (Normalize for comparison)
-                val uri = urlToLoad.toUri()
-                val cleanedUrlToLoad = "${uri.scheme}://${uri.host}${if (uri.port != -1) ":${uri.port}" else ""}/"
-
                 // 核心微调：检查当前输入是否与已测试通过的配置一致
                 // 任何未经测试通过的更改全都会被拦截并提示 (Intercept any untested changes)
-                if (cleanedUrlToLoad != savedUrl || userInput != savedUser || passInput != savedPass) {
+                if (urlToLoad != savedUrl || userInput != savedUser || passInput != savedPass) {
                     Toast.makeText(this, "配置已更改，请再次测试连接", Toast.LENGTH_SHORT).show()
                 } else {
                     // 仅在配置匹配时执行载入页面操作
