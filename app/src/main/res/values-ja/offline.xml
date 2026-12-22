@@ -1,0 +1,33 @@
+<resources>
+    <string name="offline_title">オフライン本棚</string>
+    <string name="offline_back">戻る</string>
+    <string name="offline_choose">保存</string>
+    <string name="offline_sync">同期</string>
+    <string name="offline_syncing">同期中…</string>
+    <string name="offline_pending">未同期</string>
+    <string name="offline_retry">未同期の進捗があります。接続を確認してください</string>
+    <string name="offline_done">同期済みです</string>
+    <string name="offline_empty">作品ページのダウンロードアイコンから保存する話を選んでください。</string>
+    <string name="offline_hint">タップして読む、長押しで削除</string>
+    <string name="offline_summary">%1$d 話 · %2$s</string>
+    <string name="offline_remove">端末から削除しますか？</string>
+    <string name="offline_keep">NAS 上の作品と進捗は残ります。</string>
+    <string name="offline_failed_delete">一部のファイルを削除できませんでした</string>
+    <string name="offline_del">削除</string>
+    <string name="offline_cancel">キャンセル</string>
+    <string name="offline_busy">ダウンロードの完了をお待ちください</string>
+    <string name="offline_loading">各話を読み込み中…</string>
+    <string name="offline_none">追加できる話はありません</string>
+    <string name="offline_all">全選択</string>
+    <string name="offline_clear">全解除</string>
+    <string name="offline_save">保存</string>
+    <string name="offline_error">読み込めません。接続とログインを確認してください</string>
+    <string name="offline_saving">保存中 %1$d/%2$d · %3$s</string>
+    <string name="offline_result">保存済み %1$d 話 · 失敗 %2$d 話</string>
+    <string name="offline_shelf">本棚</string>
+    <string name="offline_prev">前へ</string>
+    <string name="offline_next">次へ</string>
+    <string name="offline_first">最初のページです</string>
+    <string name="offline_last">この話はここまでです</string>
+    <string name="offline_image">画像を再度ダウンロードしてください</string>
+</resources>

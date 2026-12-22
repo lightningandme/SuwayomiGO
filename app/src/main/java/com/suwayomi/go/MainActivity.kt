@@ -76,6 +76,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var ocrManager: MangaOcrManager
 
 
+    private lateinit var offlineButton: View
+
+    private fun updateOfflineButton(url: String?) {
+        val base = prefs.getString("url", "").orEmpty().trimEnd('/')
+        offlineButton.isVisible = OfflineRules.manga(base, url) != null &&
+            url?.substringBefore('?')?.trimEnd('/')?.substringAfterLast('/')?.toIntOrNull() != null &&
+            !url.contains("/chapter/")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -97,6 +106,41 @@ class MainActivity : AppCompatActivity() {
         setupSwipeRefresh()
         setupBackNavigation()
         setupMangaOcrTouch()
+        val density = resources.displayMetrics.density
+        offlineButton = com.google.android.material.floatingactionbutton.FloatingActionButton(this).apply {
+            visibility = View.GONE
+            contentDescription = getString(R.string.offline_title)
+            setImageResource(R.drawable.ic_offline_download)
+            customSize = (48 * density).toInt()
+            setOnClickListener {
+                OfflineLanguage.read(webView) { if (!isFinishing && !isDestroyed) openOffline() }
+            }
+            var offset = 0f
+            var start = 0f
+            var moved = false
+            setOnTouchListener { v, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        start = e.rawY
+                        offset = v.translationY - start
+                        moved = false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (kotlin.math.abs(e.rawY - start) > 8 * density) moved = true
+                        if (moved) {
+                            val limit = ((v.parent as View).height - v.height).coerceAtLeast(0) / 2f
+                            v.translationY = (e.rawY + offset).coerceIn(-limit, limit)
+                        }
+                    }
+                    MotionEvent.ACTION_UP -> if (!moved) v.performClick()
+                }
+                true
+            }
+        }
+        addContentView(offlineButton, android.widget.FrameLayout.LayoutParams(
+            (48*density).toInt(), (48*density).toInt(),
+            android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+        ).apply { marginEnd = (12 * density).toInt() })
 
         // 检查配置，如果没有 URL，则弹出设置
         val savedUrl = prefs.getString("url", "")
@@ -153,6 +197,8 @@ class MainActivity : AppCompatActivity() {
                         if (loadingView.tag != "verifying") return@performSuwayomiVerification
 
                         if (isSuwayomi) {
+                            OfflineLanguage.read(webView) {}
+                            OfflineStore(this@MainActivity).syncLater()
                             loadingView.tag = "is_ending" // 标记正在处理结束逻辑
 
                             // 核心修改：已禁止自动保存跳转后的地址，确保配置始终为干净的服务器基准地址
@@ -324,6 +370,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                updateOfflineButton(view?.url ?: url)
                 view?.tag = null
                 injectFixes(view)
                 hideSystemUI(url)
@@ -335,6 +382,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
+                updateOfflineButton(url)
                 hideSystemUI(url)
 
                 // 历史记录更新时同步刷新状态 (Sync refresh state on history update)
@@ -575,6 +623,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openOffline() {
+        startActivity(android.content.Intent(this, OfflineActivity::class.java).putExtra("url", webView.url))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::prefs.isInitialized && !prefs.getString("url", "").isNullOrBlank())
+            OfflineStore(this).syncLater()
+    }
+
     private fun showConfigDialog() {
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_config, null)
         val editUrl = view.findViewById<EditText>(R.id.editUrl)
@@ -583,6 +641,11 @@ class MainActivity : AppCompatActivity() {
         val btnTestUrl = view.findViewById<View>(R.id.btnTestUrl)
 
         val savedUrlString = prefs.getString("url", "")
+        view.findViewById<android.widget.Button>(R.id.offlineShelf).apply {
+            text = getString(R.string.offline_entry)
+            visibility = if (savedUrlString.isNullOrEmpty()) View.GONE else View.VISIBLE
+            setOnClickListener { openOffline() }
+        }
         editUrl.setText(savedUrlString)
         editUser.setText(prefs.getString("user", ""))
         editPass.setText(prefs.getString("pass", ""))
